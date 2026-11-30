@@ -1,6 +1,8 @@
 import * as saleModel      from '../models/saleModel.js';
 import * as inventoryModel from '../models/inventoryModel.js';
+import * as promotionModel from '../models/promotionModel.js';
 import ValidationError      from '../utils/ValidationError.js';
+import { computeCartPrice } from './promotionService.js';
 
 
 const ORDER_TRANSITIONS = {
@@ -11,12 +13,11 @@ const ORDER_TRANSITIONS = {
 };
 
 
-const buildItems = async (rawItems) => {
+const buildItems = async (rawItems, voucherCode = '') => {
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
         throw new ValidationError('Add at least one product!', 400);
     }
 
-    
     const quantities = new Map();
     for (const item of rawItems) {
         const pid = Number(item.productId);
@@ -26,13 +27,10 @@ const buildItems = async (rawItems) => {
         quantities.set(pid, (quantities.get(pid) || 0) + qty);
     }
 
-    const items = [];
-    let totalCents = 0;
-    for (const pid of [...quantities.keys()].sort((a, b) => a - b)) {
+    // Validate stock
+    for (const pid of quantities.keys()) {
         const product = await inventoryModel.findProductById(pid);
         if (product.length === 0) throw new ValidationError('Product does not exist!', 404);
-
-        
         const qty = quantities.get(pid);
         if (product[0].stock_quantity < qty) {
             throw new ValidationError(
@@ -41,13 +39,23 @@ const buildItems = async (rawItems) => {
                 400
             );
         }
-
-        const unitPrice = Number(product[0].price);
-        items.push({ productId: pid, quantity: qty, unitPrice, discountAmount: 0 });
-        totalCents += Math.round(unitPrice * 100) * qty;
     }
 
-    return { items, totalAmount: totalCents / 100 };
+    // Apply promotions via the shared pricing engine
+    const pricingProducts = await promotionModel.fetchProducts();
+    const promotions      = await promotionModel.fetch();
+    const cartItems       = [...quantities.entries()].map(([productId, qty]) => ({ productId, qty }));
+    const quote           = computeCartPrice(pricingProducts, promotions, cartItems, voucherCode || '');
+
+    const items = quote.lines.map((l) => ({
+        productId:      l.productId,
+        quantity:       l.qty,
+        unitPrice:      l.unitPrice,
+        discountAmount: l.discount,
+        promotionId:    l.promo ? l.promo.id : null,
+    }));
+
+    return { items, totalAmount: quote.total, promotionIds: [...new Set(items.map((i) => i.promotionId).filter(Boolean))] };
 };
 
 
@@ -61,6 +69,12 @@ export const fetchOrderById = async (id) => {
     if (order.length === 0) throw new ValidationError('Order does not exist!', 404);
     const items = await saleModel.fetchOrderItems(id);
     return { ...order[0], items };
+};
+
+export const markOrderViewed = async (id) => {
+    const found = await saleModel.findOrderById(id);
+    if (found.length === 0) throw new ValidationError('Order does not exist!', 404);
+    await saleModel.markOrderViewed(id);
 };
 
 export const createOrder = async (data) => {
@@ -115,11 +129,12 @@ export const createSale = async (data) => {
     if (!data.ownerId) throw new ValidationError('Owner ID is required!', 400);
 
     const paymentMethod = ['cash', 'gcash'].includes(data.paymentMethod) ? data.paymentMethod : 'cash';
+    const voucherCode   = String(data.voucherCode ?? '').trim().toUpperCase();
 
-    const { items, totalAmount } = await buildItems(data.items);
+    const { items, totalAmount, promotionIds } = await buildItems(data.items, voucherCode);
 
     const saleId = await saleModel.insertSale(
-        { customerName, ownerId: data.ownerId, saleType: 'direct', totalAmount, paymentMethod },
+        { customerName, ownerId: data.ownerId, saleType: 'direct', totalAmount, paymentMethod, promotionIds },
         items
     );
     return { saleId };

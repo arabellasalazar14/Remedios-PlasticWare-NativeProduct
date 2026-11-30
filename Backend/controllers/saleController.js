@@ -22,6 +22,16 @@ export const fetchOrder = async (req, res) => {
     }
 };
 
+export const markOrderViewed = async (req, res) => {
+    try {
+        await saleService.markOrderViewed(parseInt(req.params.id));
+        res.status(200).json({ success: true });
+    } catch (e) {
+        console.log(e);
+        res.status(e.statusCode || 500).json({ error: `${e.message || 'Internal Server Error'}` });
+    }
+};
+
 
 export const createOrder = async (req, res) => {
     try {

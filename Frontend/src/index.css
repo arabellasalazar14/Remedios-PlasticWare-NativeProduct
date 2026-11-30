@@ -999,6 +999,7 @@ a.button-link.secondary:hover { background: var(--soft); }
 .pos-product-img img { width: 100%; height: 100%; object-fit: cover; }
 .pos-product-initial { font-size: 2.2rem; font-weight: 800; color: var(--forest); }
 .pos-cart-badge { position: absolute; top: 6px; right: 6px; background: var(--forest); color: #fff; font-size: 0.68rem; font-weight: 700; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; }
+.pos-promo-badge { position: absolute; top: 6px; left: 6px; background: #d64b2a; color: #fff; font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.03em; }
 .pos-product-info { padding: 8px 10px 4px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .pos-product-name  { font-size: 0.8rem; font-weight: 600; line-height: 1.3; }
 .pos-product-cat   { font-size: 0.7rem; color: var(--muted); }

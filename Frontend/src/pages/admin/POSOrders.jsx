@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { API_BASE, NETWORK_ERROR, apiFetch } from "../../services/api";
 import { fmtPrice, fmtDate } from "../../constants/format";
 import Modal from "../../components/Modal";
 import { printReceipt } from "../../utils/printReceipt";
 import qrCode from "../../assets/QRCode.jpg";
+import { bestAutoDeal } from "../../utils/promo";
 
 const INV_URL   = `${API_BASE}/inventory`;
 const ORDER_URL = `${API_BASE}/sale/orders`;
 const SALE_URL  = `${API_BASE}/sale/sales`;
+const PROMO_URL = `${API_BASE}/promotion`;
 
 const statusClass = { Pending:"low", Confirmed:"low", Completed:"in", Cancelled:"out" };
 
@@ -28,6 +30,7 @@ function POSTab() {
   const ownerId  = auth?.user?.id ?? 1;
 
   const [products,     setProducts]     = useState([]);
+  const [promotions,   setPromotions]   = useState([]);
   const [loading,      setLoading]      = useState(true);
   const [search,       setSearch]       = useState("");
   const [category,     setCategory]     = useState("All");
@@ -37,6 +40,12 @@ function POSTab() {
   const [notice,       setNotice]       = useState(null);
   const [lastReceipt,  setLastReceipt]  = useState(null);
   const [saving,       setSaving]       = useState(false);
+
+  // Voucher / promo pricing
+  const [voucherInput,  setVoucherInput]  = useState("");
+  const [voucher,       setVoucher]       = useState(null);   // { code, ok, reason }
+  const [quote,         setQuote]         = useState(null);   // cart-price response
+  const [quoting,       setQuoting]       = useState(false);
 
   const showNotice = (type, text) => {
     setNotice({ type, text });
@@ -50,7 +59,33 @@ function POSTab() {
       .then(setProducts)
       .catch(showError)
       .finally(() => setLoading(false));
+    apiFetch(PROMO_URL)
+      .then(setPromotions)
+      .catch(() => {});
   }, []);
+
+  // Re-price cart whenever cart or voucher changes
+  const repriceCart = useCallback(async (cartItems, code) => {
+    if (cartItems.length === 0) { setQuote(null); return; }
+    setQuoting(true);
+    try {
+      const items = cartItems.map((c) => ({ productId: c.product.product_id, qty: c.quantity }));
+      const result = await apiFetch(`${PROMO_URL}/cart-price`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items, code: code || "" }),
+      });
+      setQuote(result);
+    } catch {
+      setQuote(null);
+    } finally {
+      setQuoting(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    repriceCart(cart, voucher?.code || "");
+  }, [cart, voucher, repriceCart]);
 
   const categories = [
     "All",
@@ -94,7 +129,27 @@ function POSTab() {
   const removeFromCart = (productId) =>
     setCart((prev) => prev.filter((c) => c.product.product_id !== productId));
 
-  const cartTotal     = cart.reduce((sum, c) => sum + Number(c.product.price) * c.quantity, 0);
+  const applyVoucher = async () => {
+    const code = voucherInput.trim().toUpperCase();
+    if (!code) return;
+    try {
+      const result = await apiFetch(`${PROMO_URL}/voucher/${encodeURIComponent(code)}`);
+      if (result.ok) {
+        setVoucher({ code, ok: true });
+        setNotice(null);
+      } else {
+        const reasons = { notfound: "Voucher code not found.", expired: "This voucher has expired.", disabled: "This voucher has been disabled.", scheduled: "This voucher is not active yet." };
+        showNotice("error", reasons[result.reason] || "Voucher cannot be used.");
+        setVoucher(null);
+      }
+    } catch (e) { showError(e); }
+  };
+
+  const removeVoucher = () => { setVoucher(null); setVoucherInput(""); };
+
+  const cartTotal     = quote ? quote.total     : cart.reduce((sum, c) => sum + Number(c.product.price) * c.quantity, 0);
+  const cartSubtotal  = quote ? quote.subtotal  : cartTotal;
+  const cartDiscount  = quote ? quote.discount  : 0;
   const cartItemCount = cart.reduce((n, c) => n + c.quantity, 0);
 
   const handlePurchase = async () => {
@@ -111,6 +166,7 @@ function POSTab() {
           customerName:  customer.trim() || "Walk-in Customer",
           ownerId,
           paymentMethod: payment,
+          voucherCode:   voucher?.ok ? voucher.code : "",
           items: cart.map((c) => ({
             productId: c.product.product_id,
             quantity:  c.quantity,
@@ -123,7 +179,11 @@ function POSTab() {
       setLastReceipt(sale);
       setCart([]);
       setCustomer("");
+      setVoucher(null);
+      setVoucherInput("");
+      setQuote(null);
       apiFetch(INV_URL).then(setProducts);
+      apiFetch(PROMO_URL).then(setPromotions).catch(() => {});
     } catch (e) {
       showError(e);
     } finally {
@@ -186,6 +246,9 @@ function POSTab() {
             {visible.map((p) => {
               const inStock = p.stock_quantity > 0;
               const inCart  = cart.find((c) => c.product.product_id === p.product_id);
+              // Map inventory product to the shape bestAutoDeal expects
+              const productForDeal = { id: p.product_id, price: Number(p.price) };
+              const deal = bestAutoDeal(productForDeal, promotions);
               return (
                 <div
                   key={p.product_id}
@@ -197,11 +260,18 @@ function POSTab() {
                       : <span className="pos-product-initial">{p.product_name[0].toUpperCase()}</span>
                     }
                     {inCart && <span className="pos-cart-badge">{inCart.quantity}</span>}
+                    {deal && <span className="pos-promo-badge">{deal.label}</span>}
                   </div>
                   <div className="pos-product-info">
                     <span className="pos-product-name">{p.product_name}</span>
                     <span className="pos-product-cat">{p.category}</span>
-                    <span className="pos-product-price">{fmtPrice(p.price)}</span>
+                    <span className="pos-product-price">
+                      {deal ? (
+                        <><s style={{ color: "#999", fontSize: "0.82em", marginRight: 4 }}>{fmtPrice(p.price)}</s>{fmtPrice(deal.salePrice)}</>
+                      ) : (
+                        fmtPrice(p.price)
+                      )}
+                    </span>
                     <span className="muted" style={{ fontSize: "0.78rem" }}>
                       {inStock ? `${p.stock_quantity} in stock` : "Out of stock"}
                     </span>
@@ -241,30 +311,38 @@ function POSTab() {
           {cart.length === 0 && (
             <p className="pos-cart-empty">No items added yet.<br />Click <strong>Add</strong> on a product.</p>
           )}
-          {cart.map(({ product: p, quantity: qty }) => (
-            <div key={p.product_id} className="pos-cart-item">
-              <div className="pos-cart-img">
-                {p.image
-                  ? <img src={p.image} alt={p.product_name} />
-                  : <span>{p.product_name[0].toUpperCase()}</span>
-                }
+          {cart.map(({ product: p, quantity: qty }) => {
+            const quoteLine = quote?.lines?.find((l) => l.productId === p.product_id);
+            return (
+              <div key={p.product_id} className="pos-cart-item">
+                <div className="pos-cart-img">
+                  {p.image
+                    ? <img src={p.image} alt={p.product_name} />
+                    : <span>{p.product_name[0].toUpperCase()}</span>
+                  }
+                </div>
+                <div className="pos-cart-details">
+                  <span className="pos-cart-name">{p.product_name}</span>
+                  <span className="pos-cart-price">
+                    {quoteLine && quoteLine.discount > 0
+                      ? <>{fmtPrice(quoteLine.total)} <small style={{color:"#888"}}>(-{fmtPrice(quoteLine.discount)})</small></>
+                      : fmtPrice(p.price * qty)
+                    }
+                  </span>
+                </div>
+                <div className="pos-cart-qty">
+                  <button className="pos-qty-btn" onClick={() => changeQty(p.product_id, -1)}>−</button>
+                  <span className="pos-qty-num">{qty}</span>
+                  <button className="pos-qty-btn" onClick={() => changeQty(p.product_id, +1)}>+</button>
+                </div>
+                <button className="pos-cart-remove" onClick={() => removeFromCart(p.product_id)}>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                    <path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5"/><rect x="3" y="4" width="10" height="10" rx="1"/>
+                  </svg>
+                </button>
               </div>
-              <div className="pos-cart-details">
-                <span className="pos-cart-name">{p.product_name}</span>
-                <span className="pos-cart-price">{fmtPrice(p.price)}</span>
-              </div>
-              <div className="pos-cart-qty">
-                <button className="pos-qty-btn" onClick={() => changeQty(p.product_id, -1)}>−</button>
-                <span className="pos-qty-num">{qty}</span>
-                <button className="pos-qty-btn" onClick={() => changeQty(p.product_id, +1)}>+</button>
-              </div>
-              <button className="pos-cart-remove" onClick={() => removeFromCart(p.product_id)}>
-                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-                  <path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5"/><rect x="3" y="4" width="10" height="10" rx="1"/>
-                </svg>
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="pos-payment">
@@ -275,6 +353,38 @@ function POSTab() {
             value={customer}
             onChange={(e) => setCustomer(e.target.value)}
           />
+
+          {/* Voucher code */}
+          {cart.length > 0 && (
+            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+              {voucher?.ok ? (
+                <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "space-between",
+                  padding: "6px 10px", border: "1px solid #b4d7a8", borderRadius: 8, background: "#f0faf0", fontSize: "0.85rem" }}>
+                  <span>✔ <strong>{voucher.code}</strong> applied</span>
+                  <button onClick={removeVoucher} style={{ background: "none", border: "none", cursor: "pointer", color: "#666" }}>✕</button>
+                </div>
+              ) : (
+                <>
+                  <input
+                    className="pos-customer-input"
+                    style={{ flex: 1, marginBottom: 0 }}
+                    placeholder="Voucher code (optional)"
+                    value={voucherInput}
+                    maxLength={14}
+                    onChange={(e) => setVoucherInput(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => e.key === "Enter" && applyVoucher()}
+                  />
+                  <button
+                    style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #ccc",
+                      background: "#fff", cursor: "pointer", fontSize: "0.85rem" }}
+                    onClick={applyVoucher}
+                    disabled={!voucherInput.trim()}
+                  >Apply</button>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="pos-pay-methods">
             <button className={`pos-pay-method${payment === "cash"  ? " active" : ""}`} onClick={() => setPayment("cash")}>
               <svg viewBox="0 0 20 14" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -298,8 +408,17 @@ function POSTab() {
             </div>
           )}
           <div className="pos-totals">
-            <div className="pos-total-row"><span>Sub Total</span><span>{fmtPrice(cartTotal)}</span></div>
-            <div className="pos-total-row pos-total-final"><span>Total Payment</span><span>{fmtPrice(cartTotal)}</span></div>
+            {cartDiscount > 0 && (
+              <>
+                <div className="pos-total-row"><span>Subtotal</span><span>{fmtPrice(cartSubtotal + cartDiscount)}</span></div>
+                <div className="pos-total-row" style={{ color: "#2f7a2f" }}><span>Discount</span><span>-{fmtPrice(cartDiscount)}</span></div>
+              </>
+            )}
+            {!cartDiscount && <div className="pos-total-row"><span>Sub Total</span><span>{fmtPrice(cartSubtotal)}</span></div>}
+            <div className="pos-total-row pos-total-final">
+              <span>Total Payment</span>
+              <span>{quoting ? "…" : fmtPrice(cartTotal)}</span>
+            </div>
           </div>
           <button
             className="pos-purchase-btn"
@@ -378,8 +497,18 @@ function OrdersTab() {
   useEffect(() => { load(); }, []);
 
   const viewOrder = async (o) => {
-    try { setSelected(await apiFetch(`${ORDER_URL}/${o.order_id}`)); }
-    catch (e) { showError(e); }
+    try {
+      const full = await apiFetch(`${ORDER_URL}/${o.order_id}`);
+      // Mark as viewed (fire-and-forget; update local state immediately)
+      apiFetch(`${ORDER_URL}/${o.order_id}/viewed`, { method: "PATCH" }).catch(() => {});
+      setOrders((prev) =>
+        prev.map((x) => x.order_id === o.order_id && !x.admin_viewed_at
+          ? { ...x, admin_viewed_at: new Date().toISOString() }
+          : x
+        )
+      );
+      setSelected(full);
+    } catch (e) { showError(e); }
   };
 
   const changeStatus = async (o, newStatus) => {
@@ -395,15 +524,28 @@ function OrdersTab() {
     } catch (e) { showError(e); }
   };
 
+  const unviewedCount = orders.filter((o) => !o.admin_viewed_at && o.order_status === "Pending").length;
+
   const visible = orders.filter((o) => {
-    const name = o.customer_name || `${o.first_name || ""} ${o.last_name || ""}`.trim();
+    const name = o.customer_name || "";
     return `${o.order_no || ""} ${name}`.toLowerCase().includes(search.toLowerCase());
   });
 
   return (
     <>
       <section id="headerContainer">
-        <h1>Customer Orders</h1>
+        <h1>
+          Customer Orders
+          {unviewedCount > 0 && (
+            <span style={{
+              marginLeft: 10, padding: "2px 10px", borderRadius: 999,
+              background: "#c0392b", color: "#fff", fontSize: "0.75rem",
+              fontWeight: 700, verticalAlign: "middle",
+            }}>
+              {unviewedCount} new
+            </span>
+          )}
+        </h1>
         <small>Manage and fulfil customer orders placed online</small>
         <div className="toolbar">
           <input type="search" placeholder="Search by order # or customer name…"
@@ -427,18 +569,34 @@ function OrdersTab() {
               <tr><td colSpan={8} className="empty">No orders found.</td></tr>
             )}
             {visible.map((o) => {
-              const name = o.customer_name || `${o.first_name || ""} ${o.last_name || ""}`.trim() || "—";
+              const isNew = !o.admin_viewed_at;
               return (
-                <tr key={o.order_id} className="list-item">
-                  <td><strong>{o.order_no || `ORD-${String(o.order_id).padStart(3,"0")}`}</strong></td>
-                  <td>{name}</td>
+                <tr
+                  key={o.order_id}
+                  className="list-item"
+                  style={isNew ? { fontWeight: 700, background: "#fffbf0" } : {}}
+                >
+                  <td>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {isNew && (
+                        <span style={{
+                          width: 8, height: 8, borderRadius: "50%",
+                          background: "#c0392b", display: "inline-block", flexShrink: 0,
+                        }} title="Not yet viewed" />
+                      )}
+                      <strong>{o.order_no || `ORD-${String(o.order_id).padStart(3,"0")}`}</strong>
+                    </span>
+                  </td>
+                  <td>{o.customer_name || "—"}</td>
                   <td>{fmtDate(o.order_date)}</td>
                   <td>{o.payment_method === "gcash" ? "GCash" : "Cash"}</td>
                   <td>{o.item_count}</td>
                   <td>{fmtPrice(o.total_amount)}</td>
                   <td><span className={`badge ${statusClass[o.order_status] || ""}`}>{o.order_status}</span></td>
                   <td className="actions">
-                    <button onClick={() => viewOrder(o)}>View</button>
+                    <button onClick={() => viewOrder(o)}>
+                      {isNew ? "⚠ View" : "View"}
+                    </button>
                   </td>
                 </tr>
               );

@@ -148,3 +148,11 @@
 .promo-page .chip input:disabled + span {opacity: .55; cursor: not-allowed;}
 .promo-page .locked-note {margin: 0 0 14px; padding: 10px 14px; border: 1px solid #d8cd9a; border-radius: 14px; background: #fbf6e4; color: #5a4a14;}
 .promo-page .overlay { z-index: 60; }
+
+/* Keeps this page looking the same even though index.css has global rules for button, .chip, etc. */
+.promo-page .x {color: #1d1d1d; padding: 0; display: grid; place-items: center;}
+.promo-page .x:hover {background: var(--soft); border-color: var(--line); color: #1d1d1d;}
+.promo-page .btn:hover {border-color: var(--line);}
+.promo-page .btn.primary:hover {border-color: var(--btn-dk);}
+.promo-page .btn.solid-danger:hover {border-color: #7f2315;}
+.promo-page .modal .chip, .promo-page .modal .chip:hover {padding: 0; border: 0; border-radius: 0; background: transparent;}

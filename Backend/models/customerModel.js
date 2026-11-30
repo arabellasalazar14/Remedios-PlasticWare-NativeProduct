@@ -70,18 +70,18 @@ const MY_ORDER_COLUMNS = `co.order_id, co.account_id, co.order_no,
             CAST((SELECT COALESCE(SUM(od.discount_amount),0)
                   FROM order_details od WHERE od.order_id = co.order_id) AS DECIMAL(10,2)) AS discount_total`;
 
-// Lists all orders (newest first), or only one receipt when an order_no is given.
-// Orders placed by walk-in customers have no account; account-placed ones fall
-// back to the account's name.
-export const fetchOrdersByOrderNo = async (orderNo) => {
+// Lists orders for a specific account (newest first).
+// If orderNo is given, also filters to that receipt number.
+export const fetchOrdersByAccountId = async (accountId, orderNo) => {
   const no = String(orderNo ?? "").trim();
   const [rows] = await pool.query(
     `SELECT ${MY_ORDER_COLUMNS}
      FROM customer_order co
      LEFT JOIN user_account ua ON ua.account_id = co.account_id
-     ${no ? "WHERE co.order_no = ?" : ""}
+     WHERE co.account_id = ?
+     ${no ? "AND co.order_no = ?" : ""}
      ORDER BY co.order_date DESC, co.order_id DESC`,
-    no ? [no] : [],
+    no ? [accountId, no] : [accountId],
   );
   return rows;
 };
@@ -159,8 +159,8 @@ export const insertCheckoutOrder = async (order, lines, promotionIds, today) => 
     const [result] = await connection.query(
       `INSERT INTO customer_order
          (account_id, customer_name, order_date, order_status, payment_method, payment_status, payment_ref_no, total_amount)
-       VALUES (NULL, ?, NOW(), 'Pending', ?, 'Unpaid', ?, ?)`,
-      [order.customerName, order.paymentMethod, order.paymentRefNo || null, order.totalAmount],
+       VALUES (?, ?, NOW(), 'Pending', ?, 'Unpaid', ?, ?)`,
+      [order.accountId || null, order.customerName, order.paymentMethod, order.paymentRefNo || null, order.totalAmount],
     );
     const orderId = result.insertId;
 
@@ -195,4 +195,13 @@ export const insertCheckoutOrder = async (order, lines, promotionIds, today) => 
   } finally {
     connection.release();
   }
+};
+
+export const cancelOrder = async (id) => {
+  await pool.query(
+    `UPDATE customer_order
+     SET order_status = 'Cancelled', payment_status = 'Refunded'
+     WHERE order_id = ? AND order_status = 'Pending'`,
+    [id],
+  );
 };

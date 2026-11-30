@@ -42,9 +42,9 @@ export const quoteCart = async (rawItems, voucherCode) => {
 
 /* ---------- Orders (always for the current session / receipt lookup) ---------- */
 
-// Returns orders matching an order_no, or all recent orders if no filter given.
-export const fetchMyOrders = async (orderNo) => {
-  return await customerModel.fetchOrdersByOrderNo(orderNo);
+// Returns orders for the logged-in customer account only.
+export const fetchMyOrders = async (accountId, orderNo) => {
+  return await customerModel.fetchOrdersByAccountId(accountId, orderNo);
 };
 
 export const fetchMyOrderById = async (id) => {
@@ -54,6 +54,26 @@ export const fetchMyOrderById = async (id) => {
   }
   const items = await customerModel.fetchOrderItems(id);
   return { ...order[0], items };
+};
+
+export const cancelMyOrder = async (id, accountId) => {
+  const order = await customerModel.findOrderById(id);
+  if (order.length === 0)
+    throw new CustomerValidationError("Order does not exist!", 404);
+
+  // Only the customer who placed the order can cancel it
+  if (order[0].account_id !== accountId)
+    throw new CustomerValidationError("You can only cancel your own orders.", 403);
+
+  // Only Pending orders can be cancelled by the customer
+  if (order[0].order_status !== "Pending")
+    throw new CustomerValidationError(
+      "This order can no longer be cancelled. Only pending orders can be cancelled.",
+      409,
+    );
+
+  await customerModel.cancelOrder(id);
+  return await fetchMyOrderById(id);
 };
 
 // Places the order. Prices and discounts are worked out here on the server;
@@ -96,7 +116,7 @@ export const checkoutOrder = async (data) => {
   const promotionIds = [...new Set(lines.map((l) => l.promotionId).filter(Boolean))];
 
   const orderId = await customerModel.insertCheckoutOrder(
-    { customerName, paymentMethod: data.paymentMethod, paymentRefNo, totalAmount: quote.total },
+    { accountId: data.accountId || null, customerName, paymentMethod: data.paymentMethod, paymentRefNo, totalAmount: quote.total },
     lines,
     promotionIds,
     today(),
