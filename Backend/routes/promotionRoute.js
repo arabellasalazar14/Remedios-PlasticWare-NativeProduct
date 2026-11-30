@@ -9,7 +9,7 @@ promotionRoute.get('/products', promotionController.fetchAllProducts);
 promotionRoute.get('/voucher/:code', promotionController.checkVoucher);
 promotionRoute.post('/', promotionController.createPromotion);
 promotionRoute.post('/price', requireAuth, promotionController.getPromoPrice);
-promotionRoute.post('/cart-price', requireAuth, promotionController.getCartPrice);
+promotionRoute.post('/cart-price', promotionController.getCartPrice);
 promotionRoute.post('/:id/use', requireAuth, promotionController.usePromotion);
 promotionRoute.put('/:id', promotionController.editPromotion);
 promotionRoute.patch('/:id/status', promotionController.changeStatus);

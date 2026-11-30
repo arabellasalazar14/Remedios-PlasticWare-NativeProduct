@@ -8,14 +8,15 @@ const saleLabel  = (id) => `RD-${String(id).padStart(3, '0')}`;
 export const fetchOrders = async () => {
   const [rows] = await pool.query(
     `SELECT co.order_id, co.account_id, co.order_no,
-            ua.first_name, ua.last_name,
+            COALESCE(NULLIF(co.customer_name,''), CONCAT(ua.first_name,' ',ua.last_name)) AS customer_name,
             DATE_FORMAT(co.order_date, '%Y-%m-%d %H:%i') AS order_date,
             co.order_status, co.payment_method,
             co.payment_status, co.payment_ref_no, co.total_amount,
+            co.admin_viewed_at,
             CAST((SELECT COALESCE(SUM(od.quantity),0)
                   FROM order_details od WHERE od.order_id = co.order_id) AS SIGNED) AS item_count
      FROM customer_order co
-     JOIN user_account ua ON ua.account_id = co.account_id
+     LEFT JOIN user_account ua ON ua.account_id = co.account_id
      ORDER BY co.order_date DESC, co.order_id DESC`
   );
   return rows;
@@ -24,16 +25,24 @@ export const fetchOrders = async () => {
 export const findOrderById = async (id) => {
   const [rows] = await pool.query(
     `SELECT co.order_id, co.account_id, co.order_no,
-            ua.first_name, ua.last_name,
+            COALESCE(NULLIF(co.customer_name,''), CONCAT(ua.first_name,' ',ua.last_name)) AS customer_name,
             DATE_FORMAT(co.order_date, '%Y-%m-%d %H:%i') AS order_date,
             co.order_status, co.payment_method,
-            co.payment_status, co.payment_ref_no, co.total_amount
+            co.payment_status, co.payment_ref_no, co.total_amount,
+            co.admin_viewed_at
      FROM customer_order co
-     JOIN user_account ua ON ua.account_id = co.account_id
+     LEFT JOIN user_account ua ON ua.account_id = co.account_id
      WHERE co.order_id = ?`,
     [id]
   );
   return rows;
+};
+
+export const markOrderViewed = async (id) => {
+  await pool.query(
+    `UPDATE customer_order SET admin_viewed_at = NOW() WHERE order_id = ? AND admin_viewed_at IS NULL`,
+    [id]
+  );
 };
 
 export const fetchOrderItems = async (orderId) => {
@@ -257,7 +266,17 @@ export const insertSale = async (sale, items) => {
       );
     }
 
-    
+    // Count promotion uses
+    const today = new Date().toISOString().slice(0, 10);
+    for (const promoId of (sale.promotionIds || [])) {
+      await connection.query(
+        `UPDATE promotion SET used = used + 1
+         WHERE id = ? AND disabled = 0 AND start_date <= ? AND end_date >= ?
+           AND (usage_limit = 0 OR used < usage_limit)`,
+        [promoId, today, today]
+      );
+    }
+
     for (const item of items) {
       await stockMovementModel.applyMovement(
         connection, item.productId, -item.quantity, 'sale',

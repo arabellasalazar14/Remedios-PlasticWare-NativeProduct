@@ -22,6 +22,7 @@ import {
   checkout,
   fetchMyOrders,
   fetchMyOrder,
+  cancelOrder,
 } from "./utils/api";
 
 export default function App() {
@@ -106,30 +107,31 @@ export default function App() {
 
   // ── Load orders when navigating to My Orders ─────────────────
   useEffect(() => {
-    if (view !== "orders") return;
+    if (view !== "orders" || !auth?.token) return;
     setOrdersLoading(true);
-    fetchMyOrders()
+    fetchMyOrders(auth.token)
       .then(setOrders)
       .catch(() => {})
       .finally(() => setOrdersLoading(false));
-  }, [view]);
+  }, [view, auth]);
 
   // ── Also load orders on first login so My Orders is ready ────
   useEffect(() => {
-    if (!auth || auth.user?.role === "admin") return;
-    fetchMyOrders()
+    if (!auth || auth.user?.role === "admin" || !auth.token) return;
+    fetchMyOrders(auth.token)
       .then(setOrders)
       .catch(() => {});
   }, [auth]);
 
   // ── Refresh orders whenever we return to the orders view ─────
   const refreshOrders = useCallback(() => {
+    if (!auth?.token) return;
     setOrdersLoading(true);
-    fetchMyOrders()
+    fetchMyOrders(auth.token)
       .then(setOrders)
       .catch(() => {})
       .finally(() => setOrdersLoading(false));
-  }, []);
+  }, [auth]);
 
   // ── Listen for 'go-shop' event (from MyOrders "Continue Shopping") ──
   useEffect(() => {
@@ -140,15 +142,15 @@ export default function App() {
 
   // ── Load items for a single order (lazy) ─────────────────────
   const handleToggleOrderItems = useCallback((orderId) => {
-    if (itemsCache[orderId]) return; // already loaded
-    fetchMyOrder(orderId)
+    if (itemsCache[orderId]) return;
+    fetchMyOrder(auth?.token, orderId)
       .then((full) => {
         setItemsCache((prev) => ({ ...prev, [orderId]: full.items }));
       })
       .catch(() => {
         setItemsCache((prev) => ({ ...prev, [orderId]: [] }));
       });
-  }, [itemsCache]);
+  }, [itemsCache, auth]);
 
   // ── Cart & checkout actions ───────────────────────────────────
   const actions = {
@@ -190,6 +192,7 @@ export default function App() {
   // ── Place order (called from CheckoutModal) ───────────────────
   const handlePlaceOrder = async (customerName, paymentMethod, paymentRefNo) => {
     const order = await checkout({
+      token: auth?.token,
       customerName,
       paymentMethod,
       paymentRefNo,
@@ -206,6 +209,15 @@ export default function App() {
     setOrders((prev) => [order, ...prev]);
     setView("orders");
   };
+
+  // ── Cancel order (called from MyOrders) ───────────────────────
+  const handleCancelOrder = useCallback(async (orderId) => {
+    const updated = await cancelOrder(auth?.token, orderId);
+    setOrders((prev) =>
+      prev.map((o) => o.order_id === orderId ? { ...o, ...updated.message, items: undefined } : o)
+    );
+    setItemsCache((prev) => ({ ...prev, [orderId]: updated.message.items }));
+  }, [auth]);
 
   // ── Auth screens ──────────────────────────────────────────────
   if (!auth) {
@@ -288,6 +300,7 @@ export default function App() {
             itemsCache={itemsCache}
             onToggle={handleToggleOrderItems}
             onRefresh={refreshOrders}
+            onCancel={handleCancelOrder}
           />
         ) : (
           <Shop

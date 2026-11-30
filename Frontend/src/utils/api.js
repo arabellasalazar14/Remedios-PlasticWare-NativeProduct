@@ -21,7 +21,15 @@ async function request(path, options = {}) {
   return data;
 }
 
-const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
+const post = (path, body, token) => request(path, {
+  method: 'POST',
+  body: JSON.stringify(body),
+  headers: token ? { Authorization: `Bearer ${token}` } : {},
+});
+
+const get = (path, token) => request(path, {
+  headers: token ? { Authorization: `Bearer ${token}` } : {},
+});
 
 
 const toProduct = (p) => ({
@@ -41,11 +49,17 @@ export const fetchPromotions = () => request('/customer/promotions');
 export const quoteCart = (items, voucherCode) => post('/customer/quote', { items, voucherCode });
 
 
-export const fetchMyOrders = (orderNo) =>
-  request(`/customer/orders${orderNo ? `?orderNo=${encodeURIComponent(orderNo)}` : ''}`);
+export const fetchMyOrders = (token, orderNo) =>
+  get(`/customer/orders${orderNo ? `?orderNo=${encodeURIComponent(orderNo)}` : ''}`, token);
 
-export const fetchMyOrder = (id) => request(`/customer/orders/${id}`);
+export const fetchMyOrder = (token, id) => get(`/customer/orders/${id}`, token);
 
 
-export const checkout = async ({ customerName, paymentMethod, paymentRefNo, voucherCode, items }) =>
-  (await post('/customer/orders', { customerName, paymentMethod, paymentRefNo, voucherCode, items })).message;
+export const checkout = async ({ token, customerName, paymentMethod, paymentRefNo, voucherCode, items }) =>
+  (await post('/customer/orders', { customerName, paymentMethod, paymentRefNo, voucherCode, items }, token)).message;
+
+export const cancelOrder = (token, id) =>
+  request(`/customer/orders/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });

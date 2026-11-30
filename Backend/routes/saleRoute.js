@@ -7,6 +7,7 @@ saleRoute.get('/orders', saleController.fetchAllOrders);
 saleRoute.get('/orders/:id', saleController.fetchOrder);
 saleRoute.post('/orders', saleController.createOrder);
 saleRoute.put('/orders/:id/status', saleController.updateOrderStatus);
+saleRoute.patch('/orders/:id/viewed', saleController.markOrderViewed);
 
 saleRoute.get('/sales', saleController.fetchAllSales);
 saleRoute.get('/sales/:id', saleController.fetchSale);

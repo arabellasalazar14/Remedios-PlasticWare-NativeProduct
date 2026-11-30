@@ -10,10 +10,12 @@ const STATUS_OPTIONS = [
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
-const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCache, onToggle }) => {
-  const [filter, setFilter]       = useState('all');
-  const [search, setSearch]       = useState('');
-  const [viewingOrder, setViewing] = useState(null);
+const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCache, onToggle, onCancel }) => {
+  const [filter, setFilter]         = useState('all');
+  const [search, setSearch]         = useState('');
+  const [viewingOrder, setViewing]  = useState(null);
+  const [cancelling, setCancelling] = useState(null);   // order_id being cancelled
+  const [cancelError, setCancelError] = useState('');
 
   const term = search.trim().toLowerCase();
 
@@ -26,7 +28,23 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
 
   const openReceipt = (order) => {
     setViewing(order);
-    onToggle(order.order_id); // triggers item load in App
+    onToggle(order.order_id);
+  };
+
+  const handleCancel = async (order) => {
+    setCancelling(order.order_id);
+    setCancelError('');
+    try {
+      await onCancel(order.order_id);
+      // If the receipt modal for this order is open, update it
+      if (viewingOrder?.order_id === order.order_id) {
+        setViewing((prev) => ({ ...prev, order_status: 'Cancelled' }));
+      }
+    } catch (e) {
+      setCancelError(e.message || 'Could not cancel the order.');
+    } finally {
+      setCancelling(null);
+    }
   };
 
   let bannerText = '';
@@ -51,6 +69,13 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
         <div className="order-banner">
           <span>{bannerText}</span>
           <button type="button" className="banner-close" onClick={onDismissBanner}>Dismiss</button>
+        </div>
+      )}
+
+      {cancelError && (
+        <div className="order-banner" style={{ background: '#fdf0ee', borderColor: '#e8c4be', color: '#8b2a1a' }}>
+          <span>{cancelError}</span>
+          <button type="button" className="banner-close" onClick={() => setCancelError('')}>Dismiss</button>
         </div>
       )}
 
@@ -93,6 +118,8 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
             <tbody>
               {matches.map((o) => {
                 const meta = getStatusMeta(o.order_status);
+                const isPending = o.order_status === 'Pending';
+                const isCancelling = cancelling === o.order_id;
                 return (
                   <tr key={o.order_id}>
                     <td className="order-id-cell mono">{o.order_no}</td>
@@ -100,7 +127,7 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
                     <td>{o.item_count}</td>
                     <td className="mono">{formatPeso(o.total_amount)}</td>
                     <td><span className={`status-badge ${meta.badgeClass}`}>{meta.label}</span></td>
-                    <td>
+                    <td style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       <button
                         type="button"
                         className="view-btn"
@@ -108,6 +135,17 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
                       >
                         🧾 View
                       </button>
+                      {isPending && (
+                        <button
+                          type="button"
+                          className="view-btn"
+                          style={{ color: '#9b2c1b', borderColor: '#e8c4be' }}
+                          disabled={isCancelling}
+                          onClick={() => handleCancel(o)}
+                        >
+                          {isCancelling ? 'Cancelling…' : '✕ Cancel'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -121,6 +159,8 @@ const MyOrders = ({ orders, loading, lastPlacedOrder, onDismissBanner, itemsCach
         <ReceiptModal
           order={viewingOrder}
           items={itemsCache[viewingOrder.order_id]}
+          onCancel={viewingOrder.order_status === 'Pending' ? () => handleCancel(viewingOrder) : null}
+          cancelling={cancelling === viewingOrder.order_id}
           onClose={() => setViewing(null)}
         />
       )}

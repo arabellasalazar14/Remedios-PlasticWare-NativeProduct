@@ -2,7 +2,7 @@ import { formatPayment, formatPeso, getStatusMeta } from '../utils/format.js';
 import StatusPanel from './StatusPanel.jsx';
 import ReceiptBreakdown from './ReceiptBreakdown.jsx';
 
-const ReceiptModal = ({ order, items, onClose }) => {
+const ReceiptModal = ({ order, items, onClose, onCancel, cancelling }) => {
   const meta = getStatusMeta(order.order_status);
 
   return (
@@ -24,6 +24,17 @@ const ReceiptModal = ({ order, items, onClose }) => {
           <ReceiptBreakdown order={order} items={items} />
         </div>
         <div className="modal-footer">
+          {onCancel && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ color: '#9b2c1b', borderColor: '#e8c4be', marginRight: 'auto' }}
+              disabled={cancelling}
+              onClick={onCancel}
+            >
+              {cancelling ? 'Cancelling…' : '✕ Cancel Order'}
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </div>
       </div>

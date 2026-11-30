@@ -390,6 +390,7 @@ function StockMovementTab() {
   const [form, setForm] = useState({ productId: "", type: "stock_in", quantity: "", reason: "" });
   const [notice,  setNotice]  = useState(null);
   const [loading, setLoading] = useState(true);
+  const [search,  setSearch]  = useState("");
 
   const showNotice = (type, text) => {
     setNotice({ type, text });
@@ -423,6 +424,28 @@ function StockMovementTab() {
 
   const needsReason = form.type.startsWith("adjustment");
   const selectedProduct = products.find((p) => String(p.product_id) === String(form.productId));
+
+  // Filter movements by product name AND/OR date
+  const term = search.trim().toLowerCase();
+  const visible = term
+    ? movements.filter((m) => {
+        const name = (m.product_name || "").toLowerCase();
+        // created_at comes as a full timestamp — also match against formatted date
+        const dateStr = m.created_at ? new Date(m.created_at).toLocaleDateString("en-US", {
+          year: "numeric", month: "short", day: "numeric",
+        }).toLowerCase() : "";
+        const isoDate = m.created_at ? String(m.created_at).slice(0, 10) : "";
+        return name.includes(term) || dateStr.includes(term) || isoDate.includes(term);
+      })
+    : movements;
+
+  // Summary for filtered product
+  const matchedProductName = visible.length > 0 && term
+    ? [...new Set(visible.map((m) => m.product_name))]
+    : [];
+
+  const totalIn  = visible.reduce((s, m) => s + (m.quantity_change > 0 ? m.quantity_change : 0), 0);
+  const totalOut = visible.reduce((s, m) => s + (m.quantity_change < 0 ? m.quantity_change : 0), 0);
 
   return (
     <>
@@ -474,7 +497,52 @@ function StockMovementTab() {
           <div><button type="submit" className="inv-btn-save">Save Movement</button></div>
         </form>
       </section>
+
       <section id="listContainer">
+        {/* Search bar */}
+        <div className="toolbar" style={{ marginBottom: 12 }}>
+          <input
+            type="search"
+            placeholder="Search by product name or date (e.g. basin, Nov 29, 2026-11-29)…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ flex: 1 }}
+          />
+        </div>
+
+        {/* Summary strip — only shown while searching */}
+        {term && visible.length > 0 && (
+          <div style={{
+            display: "flex", gap: 24, flexWrap: "wrap",
+            padding: "10px 14px", marginBottom: 10,
+            background: "#f4f8f2", border: "1px solid #c8dcc4",
+            borderRadius: 8, fontSize: "0.88rem",
+          }}>
+            <span>
+              <strong>{visible.length}</strong> record{visible.length !== 1 ? "s" : ""}
+              {matchedProductName.length > 0 && (
+                <> — {matchedProductName.slice(0, 3).join(", ")}{matchedProductName.length > 3 ? ` +${matchedProductName.length - 3} more` : ""}</>
+              )}
+            </span>
+            {totalIn > 0 && (
+              <span style={{ color: "#2a7a2a" }}>
+                ▲ Total added: <strong>+{totalIn}</strong>
+              </span>
+            )}
+            {totalOut < 0 && (
+              <span style={{ color: "#b03020" }}>
+                ▼ Total removed: <strong>{totalOut}</strong>
+              </span>
+            )}
+          </div>
+        )}
+
+        {term && visible.length === 0 && !loading && (
+          <p className="empty" style={{ padding: "20px 0", textAlign: "center", color: "#888" }}>
+            No movements found for "{search}".
+          </p>
+        )}
+
         <table>
           <thead>
             <tr>
@@ -484,8 +552,10 @@ function StockMovementTab() {
           </thead>
           <tbody>
             {loading && <tr><td colSpan={7} className="empty">Loading…</td></tr>}
-            {!loading && movements.length === 0 && <tr><td colSpan={7} className="empty">No stock movements yet.</td></tr>}
-            {movements.map((m) => (
+            {!loading && !term && movements.length === 0 && (
+              <tr><td colSpan={7} className="empty">No stock movements yet.</td></tr>
+            )}
+            {visible.map((m) => (
               <tr key={m.id} className="list-item">
                 <td>{m.product_name}</td>
                 <td>{MOVE_LABEL[m.movement_type] ?? m.movement_type}</td>
