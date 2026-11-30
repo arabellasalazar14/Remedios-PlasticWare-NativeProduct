@@ -9,6 +9,7 @@ import AdminLayout from "./layouts/AdminLayout";
 import ProductsTab from "./pages/admin/Inventory";
 import POSOrders   from "./pages/admin/POSOrders";
 import Promotions  from "./pages/admin/Promotions";
+import Analytics   from "./pages/admin/Analytics";
 
 import Header         from "./components/Header";
 import Shop           from "./pages/customer/Shop";
@@ -272,6 +273,7 @@ export default function App() {
       inventory:    <ProductsTab />,
       "pos-orders": <POSOrders />,
       promotions:   <Promotions />,
+      analytics:    <Analytics />,
     };
     return (
       <AdminLayout page={adminPage} onNav={setAdminPage}>
